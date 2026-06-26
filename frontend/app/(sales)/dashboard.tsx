@@ -88,9 +88,7 @@ export default function Dashboard() {
   const getSourceIcon = (source: string) => {
     const icons: any = {
       mercadolibre: 'cart',
-      olx: 'pricetag',
       forum: 'chatbubbles',
-      facebook: 'logo-facebook',
       google_trends: 'trending-up',
     };
     return icons[source] || 'document';

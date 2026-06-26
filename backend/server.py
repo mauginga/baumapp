@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, BackgroundTasks
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -13,6 +13,10 @@ from datetime import datetime, timedelta
 import jwt
 import bcrypt
 from bson import ObjectId
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from scrapers import ScrapingOrchestrator
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -377,15 +381,73 @@ async def update_inquiry(
 
 # ============= SCRAPING & AUTOMATION =============
 
+# Global orchestrator instance
+orchestrator = ScrapingOrchestrator(db)
+
+async def run_scheduled_scraping():
+    """Background task for scheduled scraping"""
+    logger.info("Running scheduled scraping job")
+    try:
+        result = await orchestrator.run_all()
+        logger.info(f"Scheduled scraping complete: {result['total_new_opportunities']} new opportunities")
+    except Exception as e:
+        logger.error(f"Scheduled scraping failed: {e}")
+
 @api_router.post("/scraping/trigger")
-async def trigger_scraping(current_user: dict = Depends(require_sales_team)):
-    """Manual trigger for scraping - will be implemented in Phase 2"""
-    return {"message": "Scraping triggered", "status": "queued"}
+async def trigger_scraping(
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(require_sales_team)
+):
+    """Manual trigger for scraping - runs in background"""
+    background_tasks.add_task(run_scheduled_scraping)
+    return {
+        "message": "Rastreo iniciado. Las nuevas oportunidades aparecerán en breve.",
+        "status": "queued",
+        "sources": ["mercadolibre", "forums", "google_trends"]
+    }
+
+@api_router.post("/scraping/trigger/{source}")
+async def trigger_single_scraper(
+    source: str,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(require_sales_team)
+):
+    """Trigger a single scraper"""
+    if source not in ["mercadolibre", "forums", "google_trends"]:
+        raise HTTPException(status_code=400, detail="Invalid source")
+    
+    async def run_single():
+        await orchestrator.run_scraper(source)
+    
+    background_tasks.add_task(run_single)
+    return {"message": f"Rastreo de {source} iniciado", "status": "queued"}
 
 @api_router.get("/scraping/logs", response_model=List[ScrapingLog])
 async def get_scraping_logs(current_user: dict = Depends(require_sales_team)):
     logs = await db.scraping_logs.find().sort('created_at', -1).limit(50).to_list(50)
     return [ScrapingLog(**log) for log in logs]
+
+@api_router.get("/scraping/status")
+async def get_scraping_status(current_user: dict = Depends(require_sales_team)):
+    """Get current scheduler status and last scraping info"""
+    latest_logs = await db.scraping_logs.find().sort('created_at', -1).limit(5).to_list(5)
+    
+    return {
+        "scheduler_active": True,
+        "scheduled_time": "Daily at 06:00 AM (Argentina time)",
+        "next_run": "Tomorrow 06:00 AM",
+        "sources": ["mercadolibre", "forums", "google_trends"],
+        "recent_logs": [
+            {
+                "source": log["source"],
+                "status": log["status"],
+                "opportunities_found": log["opportunities_found"],
+                "execution_time": log["execution_time"],
+                "created_at": log["created_at"].isoformat() if isinstance(log["created_at"], datetime) else log["created_at"]
+            }
+            for log in latest_logs
+        ]
+    }
 
 # ============= STATS & DASHBOARD =============
 
@@ -451,7 +513,28 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    scheduler.shutdown(wait=False)
     client.close()
+
+# ============= SCHEDULER (Daily automation) =============
+
+scheduler = AsyncIOScheduler(timezone="America/Argentina/Buenos_Aires")
+
+@app.on_event("startup")
+async def startup_scheduler():
+    """Initialize and start the APScheduler for daily scraping at 6 AM"""
+    try:
+        scheduler.add_job(
+            run_scheduled_scraping,
+            CronTrigger(hour=6, minute=0),  # Every day at 6:00 AM Argentina time
+            id="daily_scraping",
+            name="Daily BAUMA scraping",
+            replace_existing=True,
+        )
+        scheduler.start()
+        logger.info("✅ APScheduler started - Daily scraping at 06:00 AM Argentina time")
+    except Exception as e:
+        logger.error(f"Failed to start scheduler: {e}")
 
 if __name__ == "__main__":
     import uvicorn
