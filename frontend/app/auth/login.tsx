@@ -31,7 +31,8 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email.toLowerCase().trim(), password);
-      // Navigation handled by index.tsx based on role
+      // Force navigation to index which handles role-based routing
+      router.replace('/');
     } catch (error: any) {
       console.error('Login error:', error);
       Alert.alert(

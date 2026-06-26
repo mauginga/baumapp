@@ -1,5 +1,5 @@
 import axios from 'axios';
-import * as storage from '../utils/storage';
+import { storage } from '../utils/storage';
 
 const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -12,7 +12,7 @@ const api = axios.create({
 
 // Add auth token to requests
 api.interceptors.request.use(async (config) => {
-  const token = await storage.getItem('auth_token');
+  const token = await storage.getItem('auth_token', null);
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }

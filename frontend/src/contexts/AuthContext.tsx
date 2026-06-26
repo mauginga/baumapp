@@ -1,6 +1,6 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
 import { authAPI } from '../services/api';
-import * as storage from '../utils/storage';
+import { storage } from '../utils/storage';
 
 interface User {
   id: string;
@@ -31,7 +31,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const checkAuth = async () => {
     try {
-      const token = await storage.getItem('auth_token');
+      const token = await storage.getItem('auth_token', null);
       if (token) {
         const response = await authAPI.getMe();
         setUser(response.data);
@@ -45,36 +45,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const login = async (email: string, password: string) => {
-    const response = await authAPI.login({ email, password });
-    const { access_token, user: userData } = response.data;
-    await storage.setItem('auth_token', access_token);
-    setUser(userData);
+    try {
+      const response = await authAPI.login({ email, password });
+      const { access_token, user: userData } = response.data;
+      await storage.setItem('auth_token', access_token);
+      setUser(userData);
+    } catch (error) {
+      console.error('Login error:', error);
+      throw error;
+    }
   };
 
   const register = async (email: string, password: string, name: string, role: string) => {
-    const response = await authAPI.register({ email, password, name, role });
-    const { access_token, user: userData } = response.data;
-    await storage.setItem('auth_token', access_token);
-    setUser(userData);
+    try {
+      const response = await authAPI.register({ email, password, name, role });
+      const { access_token, user: userData } = response.data;
+      await storage.setItem('auth_token', access_token);
+      setUser(userData);
+    } catch (error) {
+      console.error('Register error:', error);
+      throw error;
+    }
   };
 
   const logout = async () => {
-    await storage.removeItem('auth_token');
-    setUser(null);
+    try {
+      await storage.removeItem('auth_token');
+      setUser(null);
+    } catch (error) {
+      console.error('Logout error:', error);
+    }
+  };
+
+  const value = {
+    user,
+    loading,
+    login,
+    register,
+    logout,
+    isAuthenticated: !!user,
+    isSalesTeam: user?.role === 'sales_team',
   };
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        login,
-        register,
-        logout,
-        isAuthenticated: !!user,
-        isSalesTeam: user?.role === 'sales_team',
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

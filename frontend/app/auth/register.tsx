@@ -38,7 +38,8 @@ export default function Register() {
     setLoading(true);
     try {
       await register(email.toLowerCase().trim(), password, name, role);
-      // Navigation handled by index.tsx based on role
+      // Force navigation to index which handles role-based routing
+      router.replace('/');
     } catch (error: any) {
       console.error('Register error:', error);
       Alert.alert(

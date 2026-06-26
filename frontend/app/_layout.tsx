@@ -1,7 +1,7 @@
 import React from 'react';
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../src/contexts/AuthContext';
-import { View, ActivityIndicator, Image } from 'react-native';
+import { View, ActivityIndicator } from 'react-native';
 import { Asset } from 'expo-asset';
 import * as SplashScreen from 'expo-splash-screen';
 
@@ -16,8 +16,8 @@ export default function RootLayout() {
       try {
         // Pre-warm icon assets for Android Expo Go
         const iconAssets = [
-          require('../assets/icon.png'),
-          require('../assets/adaptive-icon.png'),
+          require('../assets/images/icon.png'),
+          require('../assets/images/adaptive-icon.png'),
         ];
         
         await Asset.loadAsync(iconAssets);
