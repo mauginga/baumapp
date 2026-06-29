@@ -1,43 +1,40 @@
 """
-Google Trends Scraper using pytrends
-Analyzes search trends for Toyota Hilux parts in Argentina
+Google Trends Scraper - Multi-Vehicle Edition
+Analyzes search trends for all Top 20 Argentine vehicles
 """
 import asyncio
 import logging
 from typing import List, Dict, Any
 from pytrends.request import TrendReq
 from concurrent.futures import ThreadPoolExecutor
+from .vehicles import TOP_ARGENTINE_VEHICLES, detect_vehicle_in_text
 
 logger = logging.getLogger(__name__)
 
 class GoogleTrendsScraper:
-    """Analyzes Google Trends data for Hilux parts demand in Argentina"""
-    
-    SEARCH_KEYWORDS = [
-        "repuestos hilux",
-        "toyota hilux repuesto",
-        "hilux pastillas freno",
-        "hilux filtro aceite",
-        "hilux amortiguador",
-        "hilux embrague",
-        "hilux bujias",
-    ]
+    """Analyzes Google Trends for ALL major Argentine vehicles"""
     
     def __init__(self):
-        # hl=es-AR for Argentina Spanish, tz=180 for Buenos Aires timezone
         self.pytrends = TrendReq(hl='es-AR', tz=180, timeout=(10, 25))
     
+    def _build_keywords(self) -> List[Dict[str, Any]]:
+        """Generate keywords for top vehicles"""
+        keywords = []
+        # Cover top 10 most popular for trends (to avoid 429 errors)
+        for vehicle in TOP_ARGENTINE_VEHICLES[:10]:
+            make = vehicle["make"]
+            model = vehicle["model"]
+            keywords.append({
+                "keyword": f"repuestos {make.lower()} {model.lower()}",
+                "make": make,
+                "model": model,
+                "category": vehicle["category"],
+            })
+        return keywords
+    
     def _fetch_trend_data(self, keyword: str) -> Dict[str, Any]:
-        """Fetch trend data for a keyword (sync, runs in thread pool)"""
         try:
-            self.pytrends.build_payload(
-                [keyword],
-                cat=0,
-                timeframe='today 3-m',
-                geo='AR',
-                gprop=''
-            )
-            
+            self.pytrends.build_payload([keyword], cat=0, timeframe='today 3-m', geo='AR', gprop='')
             interest = self.pytrends.interest_over_time()
             
             if interest.empty:
@@ -53,8 +50,8 @@ class GoogleTrendsScraper:
                     rising_df = related[keyword]['rising']
                     if not rising_df.empty:
                         rising_queries = rising_df['query'].head(5).tolist()
-            except Exception as e:
-                logger.debug(f"Could not get related queries for {keyword}: {e}")
+            except Exception:
+                pass
             
             return {
                 "keyword": keyword,
@@ -63,25 +60,16 @@ class GoogleTrendsScraper:
                 "rising_queries": rising_queries,
             }
         except Exception as e:
-            logger.error(f"Error fetching Google Trends for '{keyword}': {e}")
+            logger.error(f"Trends error for '{keyword}': {e}")
             return None
     
     async def fetch_trend_async(self, keyword: str) -> Dict[str, Any]:
         loop = asyncio.get_event_loop()
         with ThreadPoolExecutor(max_workers=1) as executor:
-            result = await loop.run_in_executor(executor, self._fetch_trend_data, keyword)
-        return result
+            return await loop.run_in_executor(executor, self._fetch_trend_data, keyword)
     
-    def _detect_model_year(self, keyword: str) -> str:
-        keyword_lower = keyword.lower()
-        if any(year in keyword_lower for year in ["2011", "2012", "2013", "2014", "2015"]):
-            return "2011-2015"
-        if any(year in keyword_lower for year in ["2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024"]):
-            return "2016-present"
-        return "2016-present"
-    
-    def _extract_part_name(self, keyword: str) -> str:
-        keyword_lower = keyword.lower()
+    def _extract_part_name(self, text: str) -> str:
+        text_lower = text.lower()
         parts_map = {
             "pastillas": "Pastillas de freno",
             "freno": "Pastillas de freno",
@@ -96,31 +84,40 @@ class GoogleTrendsScraper:
             "correa": "Correa de distribución",
         }
         for key, value in parts_map.items():
-            if key in keyword_lower:
+            if key in text_lower:
                 return value
-        return "Repuesto Hilux"
+        return "Repuestos generales"
     
     async def scrape_all(self) -> List[Dict[str, Any]]:
         all_opportunities = []
+        keyword_configs = self._build_keywords()
         
-        for keyword in self.SEARCH_KEYWORDS:
+        for kw_config in keyword_configs:
+            keyword = kw_config["keyword"]
+            make = kw_config["make"]
+            model = kw_config["model"]
+            category = kw_config["category"]
+            
             logger.info(f"Analyzing Google Trends: {keyword}")
             trend_data = await self.fetch_trend_async(keyword)
             
             if not trend_data:
+                await asyncio.sleep(8)
                 continue
             
             demand_score = int(min(100, max(20, trend_data["avg_interest"])))
-            
             rising_str = ', '.join(trend_data['rising_queries'][:3]) if trend_data['rising_queries'] else 'N/A'
             
             opportunity = {
-                "title": f"Tendencia de búsqueda: {keyword}",
-                "description": f"Interés promedio en Argentina: {trend_data['avg_interest']:.1f}/100, Máximo: {trend_data['max_interest']:.1f}/100. Búsquedas relacionadas en aumento: {rising_str}",
+                "title": f"Tendencia: {keyword}",
+                "description": f"Búsquedas en Argentina | Promedio: {trend_data['avg_interest']:.1f}/100 | Máx: {trend_data['max_interest']:.1f}/100 | Crecimiento: {rising_str}",
                 "source": "google_trends",
                 "url": f"https://trends.google.com/trends/explore?geo=AR&q={keyword.replace(' ', '%20')}",
                 "part_name": self._extract_part_name(keyword),
-                "model_year_range": self._detect_model_year(keyword),
+                "vehicle_make": make,
+                "vehicle_model": model,
+                "vehicle_year": None,
+                "vehicle_category": category,
                 "demand_score": demand_score,
                 "location": "Argentina",
                 "price_mentioned": None,
@@ -128,16 +125,24 @@ class GoogleTrendsScraper:
             }
             all_opportunities.append(opportunity)
             
-            # Create opportunities for rising queries (high demand signals)
+            # Add rising queries as separate high-priority opportunities
             for rising_query in trend_data.get("rising_queries", [])[:2]:
                 if isinstance(rising_query, str):
+                    # Try to detect vehicle in rising query
+                    detected = detect_vehicle_in_text(rising_query)
+                    r_make = detected["make"] if detected["make"] != "Unknown" else make
+                    r_model = detected["model"] if detected["model"] != "Unknown" else model
+                    
                     rising_opp = {
                         "title": f"Búsqueda en aumento: {rising_query}",
-                        "description": f"Término de búsqueda en crecimiento relacionado con '{keyword}' en Argentina",
+                        "description": f"Término en crecimiento en Argentina relacionado con '{keyword}'",
                         "source": "google_trends",
                         "url": f"https://trends.google.com/trends/explore?geo=AR&q={rising_query.replace(' ', '%20')}",
                         "part_name": self._extract_part_name(rising_query),
-                        "model_year_range": self._detect_model_year(rising_query),
+                        "vehicle_make": r_make,
+                        "vehicle_model": r_model,
+                        "vehicle_year": None,
+                        "vehicle_category": category,
                         "demand_score": min(100, demand_score + 15),
                         "location": "Argentina",
                         "price_mentioned": None,
@@ -145,8 +150,8 @@ class GoogleTrendsScraper:
                     }
                     all_opportunities.append(rising_opp)
             
-            # Rate limit Google Trends (very aggressive due to 429 errors)
-            await asyncio.sleep(8)
+            # Aggressive rate limit for Google Trends
+            await asyncio.sleep(10)
         
-        logger.info(f"Google Trends: Found {len(all_opportunities)} trend opportunities")
+        logger.info(f"Google Trends: Found {len(all_opportunities)} opportunities")
         return all_opportunities

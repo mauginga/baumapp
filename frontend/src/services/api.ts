@@ -49,12 +49,37 @@ export const inquiriesAPI = {
 // Scraping
 export const scrapingAPI = {
   trigger: () => api.post('/scraping/trigger'),
+  triggerSource: (source: string) => api.post(`/scraping/trigger/${source}`),
   getLogs: () => api.get('/scraping/logs'),
+  getStatus: () => api.get('/scraping/status'),
 };
 
 // Dashboard
 export const dashboardAPI = {
   getStats: () => api.get('/stats/dashboard'),
+};
+
+// Notifications
+export const notificationsAPI = {
+  getAll: (params?: any) => api.get('/notifications', { params }),
+  markRead: (id: string) => api.patch(`/notifications/${id}/read`),
+  markAllRead: () => api.patch('/notifications/read-all'),
+  getConfig: () => api.get('/notifications/config'),
+  updateConfig: (data: any) => api.patch('/notifications/config', data),
+};
+
+// Analytics
+export const analyticsAPI = {
+  getTrends: () => api.get('/analytics/trends'),
+};
+
+// Export
+export const exportAPI = {
+  opportunitiesCSV: (params?: any) => {
+    const queryString = params ? '?' + new URLSearchParams(params).toString() : '';
+    return `${API_URL}/api/export/opportunities/csv${queryString}`;
+  },
+  inquiriesCSV: () => `${API_URL}/api/export/inquiries/csv`,
 };
 
 export default api;

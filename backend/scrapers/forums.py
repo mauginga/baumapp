@@ -1,6 +1,6 @@
 """
-Automotive Forums Scraper
-Searches the web for Hilux parts discussions in Argentine automotive forums
+Automotive Forums Scraper - Multi-Vehicle Edition
+Searches forums for parts discussions of all major Argentine vehicles
 """
 import httpx
 import asyncio
@@ -8,23 +8,31 @@ import logging
 from typing import List, Dict, Any
 from bs4 import BeautifulSoup
 from urllib.parse import quote
+from .vehicles import TOP_ARGENTINE_VEHICLES, detect_vehicle_in_text
 
 logger = logging.getLogger(__name__)
 
 class ForumScraper:
-    """Scrapes automotive discussion sites for Hilux parts demand signals"""
+    """Scrapes automotive sites for parts demand signals across all vehicles"""
     
     HEADERS = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     }
     
-    SEARCH_TERMS = [
-        "hilux 2011 repuestos argentina foro",
-        "hilux 2016 repuestos argentina foro",
-        "toyota hilux problema falla foro",
-        "hilux donde comprar repuestos argentina",
-        "hilux mejora consejo argentina",
-    ]
+    def _build_search_terms(self) -> List[Dict[str, str]]:
+        """Generate search queries for top vehicles"""
+        terms = []
+        # Top 10 vehicles for forum search (to limit requests)
+        for vehicle in TOP_ARGENTINE_VEHICLES[:10]:
+            make = vehicle["make"]
+            model = vehicle["model"]
+            terms.append({
+                "query": f"{make} {model} repuestos argentina foro",
+                "make": make,
+                "model": model,
+                "category": vehicle["category"],
+            })
+        return terms
     
     async def search_duckduckgo(self, query: str) -> List[Dict[str, Any]]:
         """Search DuckDuckGo HTML version (no rate limits like Google)"""
@@ -128,7 +136,14 @@ class ForumScraper:
         all_opportunities = []
         seen_urls = set()
         
-        for query in self.SEARCH_TERMS:
+        search_terms = self._build_search_terms()
+        
+        for term_config in search_terms:
+            query = term_config["query"]
+            make = term_config["make"]
+            model = term_config["model"]
+            category = term_config["category"]
+            
             logger.info(f"Scraping forums: {query}")
             results = await self.search_duckduckgo(query)
             
@@ -142,13 +157,22 @@ class ForumScraper:
                 snippet = item.get("snippet", "")
                 combined_text = title + " " + snippet
                 
+                # Try to detect the vehicle in the text - might be different from searched
+                detected = detect_vehicle_in_text(combined_text)
+                final_make = detected["make"] if detected["make"] != "Unknown" else make
+                final_model = detected["model"] if detected["model"] != "Unknown" else model
+                final_category = detected["category"] if detected["category"] != "unknown" else category
+                
                 opportunity = {
                     "title": title[:200],
                     "description": snippet[:500] if snippet else "Discusión en foro automotriz argentino",
                     "source": "forum",
                     "url": url,
                     "part_name": self._extract_part_name(combined_text),
-                    "model_year_range": self._detect_model_year(combined_text),
+                    "vehicle_make": final_make,
+                    "vehicle_model": final_model,
+                    "vehicle_year": None,
+                    "vehicle_category": final_category,
                     "demand_score": 60,
                     "location": "Argentina",
                     "price_mentioned": None,

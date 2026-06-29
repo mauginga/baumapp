@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,10 +7,10 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Alert,
-  Image,
+  ScrollView,
 } from 'react-native';
 import { partsAPI } from '../../src/services/api';
+import api from '../../src/services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 
@@ -19,7 +19,10 @@ interface Part {
   name: string;
   part_number: string;
   description: string;
-  compatible_models: string[];
+  vehicle_make: string;
+  vehicle_model: string;
+  compatible_years: string[];
+  vehicle_category: string;
   price: number;
   in_stock: boolean;
   image_base64?: string;
@@ -28,29 +31,41 @@ interface Part {
 export default function Parts() {
   const params = useLocalSearchParams();
   const [parts, setParts] = useState<Part[]>([]);
+  const [brands, setBrands] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<string>(
-    (params.model as string) || 'all'
+  const [selectedBrand, setSelectedBrand] = useState<string>(
+    (params.brand as string) || 'all'
   );
 
-  const loadParts = async () => {
+  const loadBrands = useCallback(async () => {
     try {
-      const queryParams = filter !== 'all' ? { model_year_range: filter } : {};
+      const res = await api.get('/vehicles/brands');
+      setBrands(res.data.brands || []);
+    } catch {}
+  }, []);
+
+  const loadParts = useCallback(async () => {
+    try {
+      const queryParams: any = {};
+      if (selectedBrand !== 'all') queryParams.vehicle_make = selectedBrand;
       const response = await partsAPI.getAll(queryParams);
       setParts(response.data);
     } catch (error) {
       console.error('Error loading parts:', error);
-      Alert.alert('Error', 'No se pudieron cargar los repuestos');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [selectedBrand]);
+
+  useEffect(() => {
+    loadBrands();
+  }, [loadBrands]);
 
   useEffect(() => {
     loadParts();
-  }, [filter]);
+  }, [loadParts]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -59,32 +74,24 @@ export default function Parts() {
 
   const renderPart = ({ item }: { item: Part }) => (
     <View style={styles.card}>
-      {item.image_base64 ? (
-        <Image
-          source={{ uri: item.image_base64 }}
-          style={styles.partImage}
-          resizeMode="cover"
-        />
-      ) : (
-        <View style={styles.placeholderImage}>
-          <Ionicons name="construct" size={48} color="#CCC" />
-        </View>
-      )}
-
       <View style={styles.cardContent}>
         <View style={styles.header}>
-          <Text style={styles.partName}>{item.name}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.partName}>{item.name}</Text>
+            <View style={styles.vehicleRow}>
+              <Ionicons name="car-sport" size={14} color="#CC0000" />
+              <Text style={styles.vehicleText}>{item.vehicle_make} {item.vehicle_model}</Text>
+            </View>
+          </View>
           {item.in_stock ? (
             <View style={styles.stockBadge}>
-              <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
-              <Text style={styles.stockText}>En Stock</Text>
+              <Ionicons name="checkmark-circle" size={14} color="#4CAF50" />
+              <Text style={styles.stockText}>Stock</Text>
             </View>
           ) : (
             <View style={[styles.stockBadge, { backgroundColor: '#FFE5E5' }]}>
-              <Ionicons name="close-circle" size={16} color="#F44336" />
-              <Text style={[styles.stockText, { color: '#F44336' }]}>
-                Agotado
-              </Text>
+              <Ionicons name="close-circle" size={14} color="#F44336" />
+              <Text style={[styles.stockText, { color: '#F44336' }]}>Agotado</Text>
             </View>
           )}
         </View>
@@ -92,18 +99,16 @@ export default function Parts() {
         <Text style={styles.partNumber}>P/N: {item.part_number}</Text>
         <Text style={styles.description}>{item.description}</Text>
 
-        <View style={styles.modelsContainer}>
-          {item.compatible_models.map((model, index) => (
-            <View key={index} style={styles.modelBadge}>
-              <Text style={styles.modelText}>{model}</Text>
-            </View>
-          ))}
-        </View>
+        {item.compatible_years && item.compatible_years.length > 0 && (
+          <Text style={styles.yearsText}>
+            📅 Años: {item.compatible_years[0]}-{item.compatible_years[item.compatible_years.length - 1]}
+          </Text>
+        )}
 
         <View style={styles.footer}>
           <Text style={styles.price}>${item.price.toLocaleString('es-AR')}</Text>
-          <TouchableOpacity style={styles.contactButton}>
-            <Ionicons name="logo-whatsapp" size={18} color="#fff" />
+          <TouchableOpacity style={styles.contactButton} testID={`contact-part-${item.id}`}>
+            <Ionicons name="logo-whatsapp" size={16} color="#fff" />
             <Text style={styles.contactButtonText}>Consultar</Text>
           </TouchableOpacity>
         </View>
@@ -121,56 +126,28 @@ export default function Parts() {
 
   return (
     <View style={styles.container}>
-      {/* Filters */}
+      {/* Brand Filter */}
       <View style={styles.filterContainer}>
-        <TouchableOpacity
-          style={[
-            styles.filterButton,
-            filter === 'all' && styles.filterButtonActive,
-          ]}
-          onPress={() => setFilter('all')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              filter === 'all' && styles.filterTextActive,
-            ]}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          <TouchableOpacity
+            style={[styles.chip, selectedBrand === 'all' && styles.chipActive]}
+            onPress={() => setSelectedBrand('all')}
           >
-            Todos
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[
-            styles.filterButton,
-            filter === '2011-2015' && styles.filterButtonActive,
-          ]}
-          onPress={() => setFilter('2011-2015')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              filter === '2011-2015' && styles.filterTextActive,
-            ]}
-          >
-            2011-2015
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[
-            styles.filterButton,
-            filter === '2016-present' && styles.filterButtonActive,
-          ]}
-          onPress={() => setFilter('2016-present')}
-        >
-          <Text
-            style={[
-              styles.filterText,
-              filter === '2016-present' && styles.filterTextActive,
-            ]}
-          >
-            2016+
-          </Text>
-        </TouchableOpacity>
+            <Text style={[styles.chipText, selectedBrand === 'all' && styles.chipTextActive]}>Todas</Text>
+          </TouchableOpacity>
+          {brands.map((brand) => (
+            <TouchableOpacity
+              key={brand}
+              style={[styles.chip, selectedBrand === brand && styles.chipActive]}
+              onPress={() => setSelectedBrand(brand)}
+              testID={`parts-brand-${brand}`}
+            >
+              <Text style={[styles.chipText, selectedBrand === brand && styles.chipTextActive]}>
+                {brand}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
 
       <FlatList
@@ -178,20 +155,12 @@ export default function Parts() {
         renderItem={renderPart}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            colors={['#CC0000']}
-          />
-        }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#CC0000']} />}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons name="construct" size={64} color="#CCC" />
-            <Text style={styles.emptyText}>No hay repuestos disponibles</Text>
-            <Text style={styles.emptySubtext}>
-              Prueba con otro filtro o solicita un repuesto específico
-            </Text>
+            <Text style={styles.emptyText}>Sin repuestos disponibles</Text>
+            <Text style={styles.emptySubtext}>Probá otra marca o solicitá un repuesto</Text>
           </View>
         }
       />
@@ -200,171 +169,73 @@ export default function Parts() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+  container: { flex: 1, backgroundColor: '#F5F5F5' },
+  centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F5F5' },
+  filterContainer: { backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E0E0E0', paddingVertical: 12 },
+  chipRow: { gap: 6, paddingHorizontal: 16, height: 36, alignItems: 'center' },
+  chip: {
+    height: 32,
+    paddingHorizontal: 14,
+    borderRadius: 16,
     backgroundColor: '#F5F5F5',
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F5F5F5',
-  },
-  filterContainer: {
-    flexDirection: 'row',
-    padding: 16,
-    gap: 8,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-  },
-  filterButton: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    backgroundColor: '#F5F5F5',
-    alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E0E0E0',
+    flexShrink: 0,
+    justifyContent: 'center',
   },
-  filterButtonActive: {
-    backgroundColor: '#CC0000',
-    borderColor: '#CC0000',
-  },
-  filterText: {
-    fontSize: 14,
-    color: '#666',
-    fontWeight: '600',
-  },
-  filterTextActive: {
-    color: '#fff',
-  },
-  listContent: {
-    padding: 16,
-  },
+  chipActive: { backgroundColor: '#CC0000', borderColor: '#CC0000' },
+  chipText: { fontSize: 12, color: '#666', fontWeight: '600' },
+  chipTextActive: { color: '#fff' },
+  listContent: { padding: 12 },
   card: {
     backgroundColor: '#fff',
     borderRadius: 12,
-    marginBottom: 16,
+    marginBottom: 12,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
   },
-  partImage: {
-    width: '100%',
-    height: 200,
-  },
-  placeholderImage: {
-    width: '100%',
-    height: 200,
-    backgroundColor: '#F5F5F5',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  cardContent: {
-    padding: 16,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  partName: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
-  },
+  cardContent: { padding: 14 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 },
+  partName: { fontSize: 15, fontWeight: 'bold', color: '#333', marginBottom: 4 },
+  vehicleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  vehicleText: { fontSize: 12, color: '#CC0000', fontWeight: '600' },
   stockBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
     backgroundColor: '#E8F5E9',
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingVertical: 3,
+    borderRadius: 10,
   },
-  stockText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#4CAF50',
-  },
-  partNumber: {
-    fontSize: 13,
-    color: '#999',
-    marginBottom: 8,
-  },
-  description: {
-    fontSize: 14,
-    color: '#666',
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  modelsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 16,
-  },
-  modelBadge: {
-    backgroundColor: '#E3F2FD',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  modelText: {
-    fontSize: 11,
-    color: '#1976D2',
-    fontWeight: '600',
-  },
+  stockText: { fontSize: 10, fontWeight: '600', color: '#4CAF50' },
+  partNumber: { fontSize: 11, color: '#999', marginBottom: 6 },
+  description: { fontSize: 13, color: '#666', lineHeight: 18, marginBottom: 6 },
+  yearsText: { fontSize: 11, color: '#999', marginBottom: 12 },
   footer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 16,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#F0F0F0',
   },
-  price: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#CC0000',
-  },
+  price: { fontSize: 20, fontWeight: 'bold', color: '#CC0000' },
   contactButton: {
     flexDirection: 'row',
     backgroundColor: '#25D366',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
-  contactButtonText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 64,
-  },
-  emptyText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#999',
-    marginTop: 16,
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: '#999',
-    marginTop: 8,
-    textAlign: 'center',
-    paddingHorizontal: 32,
-  },
+  contactButtonText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  emptyContainer: { alignItems: 'center', paddingVertical: 64 },
+  emptyText: { fontSize: 18, fontWeight: '600', color: '#999', marginTop: 16 },
+  emptySubtext: { fontSize: 13, color: '#999', marginTop: 8, textAlign: 'center' },
 });
